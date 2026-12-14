@@ -10,7 +10,7 @@
 
 **Problems it solves:**
 
-- **Full tool injection burns tokens**: with multiple MCP servers, the tool count can reach hundreds, and injecting all of them every request is expensive. The `search` mode lets the model hot-inject only the tools it needs via `mcp_tool_search`, saving tokens at scale.
+- **Full tool injection burns tokens**: with multiple MCP servers, the tool count can reach hundreds, and injecting all of them every request is expensive. The `search` mode solves it with *constant registration plus deferred loading*: every tool stays registered (the model-facing list never moves) while its schema stops riding along with each request; the model fetches the schema with `mcp_tool_search` and calls the tool through `mcp_call`.
 - **Re-syncs churn the tool list and break caches**: `tools/list_changed` notifications dispose and re-register same-named tools, jittering the system-prompt tool list and constantly invalidating the prompt cache. Tool-list stabilization keeps unchanged tools registered, maximizing cache hits.
 - **No visual management entry**: server config, enable/disable, and tool toggles used to require editing files by hand. Settings → MCP brings everything into one UI.
 
@@ -22,8 +22,8 @@
 - **Whole-list JSON config**: the "JSON config editor" panel views/edits every server as one JSON array; applying saves immediately (create/update/delete)
 - **Fine-grained tool control**: a server's tools live inside its own card (all checked by default; uncheck to drop one). Each card also carries the search aliases, and a tool row shows its full description on hover
 - **Image result passthrough**: images returned by MCP tools (screenshots/charts) are projected through the attachment service into model image context, with strict preflight and bounded fallbacks (PR #4)
-- **Two injection modes**: `search` (on-demand, token-saving) and `full` (inject everything)
-- **Pinned tools (1.16.0)**: pin the tools you use daily and they stay visible even in `search` mode — no "search first" round-trip in a fresh Session, and a switched-off tool never comes back just because it is pinned
+- **Two injection modes**: `search` (on-demand) and `full` (full registration). Both decide the registered set **at connect time only** — changing the model-facing tool list mid-Session is written into the conversation by DSH and breaks the turn, so neither a mode switch nor clearing the hot set moves a registration
+- **Pinned tools (1.16.0)**: pin the tools you use daily and they register directly even in `search` mode (no deferred loading) — no "search first" round-trip in a fresh Session, and a switched-off tool never comes back just because it is pinned
 - **Search upgrades (1.16.0)**: `server` scoping and a `list` mode; Chinese queries match by 2-gram (`提交代码` hits `提交` / `代码`), and each server can carry its own aliases (`提交,MR,评审`)
 - **`/mcp` command (1.16.0)**: `/mcp` for status, `on|off <server>`, `mode search|full`, `pin|unpin <tool or server>` — no browser needed
 - **Pinning (1.16.0)**: a "Pin / Pinned" text button at the end of each tool row pins or unpins it. Pinning means **always visible**: the tool stays in the model's set even in `search` mode, so no lookup is needed. The "Pinned tools" block above the list groups pins by server and can remove one, **unpin a whole MCP**, or clear everything; "Pinned only" narrows the list
@@ -299,8 +299,8 @@ Check in order:
 **Q3: MCP tools do not show up in an agent session?**
 
 - Make sure the server status is "Connected" and its tools are checked (all checked by default);
-- In "On-demand search" mode the model discovers tools via `mcp_tool_search` and hot-injects them,
-  so tools not searched are absent from the system prompt by design; switch to "Full injection"
+- In "On-demand search" mode a tool is registered with deferred loading: the model fetches its schema
+  via `mcp_tool_search` and calls it through `mcp_call`, so tools not searched stay out of the request by design; switch to "Full registration"
   to verify.
 
 **Q4: A server with an `Authorization` header still asks for OAuth / fails to mount?**
@@ -398,15 +398,15 @@ Check in order:
 - **Refresh**: re-pulls server status and the tool list (syncs new tools after a server restart).
 - **Test connection**: available in the edit form at any time.
 
-**Tool control (the key to saving tokens)**:
+**Tool control (constant registration; tokens are saved by deferred loading)**:
 
-- **Injection mode**: switch at the top of the page between `search` (on-demand, default) and `full` (inject everything).
-  - In `search` mode, the model calls `mcp_tool_search` to discover and hot-inject the MCP tools it needs.
+- **Injection mode**: switch at the top of the page between `search` (on-demand, default) and `full` (full registration); **a change takes effect the next time that server connects**.
+  - In `search` mode the model calls `mcp_tool_search` for the schema, then `mcp_call` to run the tool.
+  - Why it cannot switch live: changing the model-facing tool list mid-Session is written into the conversation by DSH and makes the model call a tool that just vanished.
 - **Tool toggles**: click **Expand tools** to see all tools of that server (all checked by default);
-  unchecking a tool keeps it out of injection, applied immediately without saving.
-- **Clear hot tools**: the button at the end of the injection-mode row empties the hot set, so the
-  next request injects no hot tools again. Switching the injection mode also clears it, but that
-  changes the mode as well; pinned tools stay resident and are never affected.
+  unchecking a tool keeps it out of the registry (so it leaves the model tool list), applied by re-mounting that server.
+- **Clear hot tools**: the button at the end of the injection-mode row empties the search history and
+  the repeat-query guard; it **unregisters nothing**. Pinned tools stay resident and are never affected.
 
 **Verifying the effect**:
 

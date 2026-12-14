@@ -148,7 +148,7 @@ test('the host records every call and persists on a debounce', () => {
 	assert.match(host, /case "stats":/, 'the /mcp stats command exists');
 
 	const client = readFileSync(join(ROOT, 'lib/mcp-client.js'), 'utf8');
-	assert.match(client, /export \{ Config, apply, inject, name, probeConnection, setExecutionObserver \}/);
+	assert.match(client, /export \{[^}]*setExecutionObserver[^}]*\}/, 'the client exposes the execution observer');
 	// Timed wrapper: both outcomes are reported, and the result/error passes through.
 	assert.match(client, /executionObserver\?\.\(publicName, \{ ms: Date\.now\(\) - startedAt, ok: true \}\)/, 'success is timed');
 	assert.match(client, /executionObserver\?\.\(publicName, \{ ms: Date\.now\(\) - startedAt, ok: false \}\)/, 'failure is timed');

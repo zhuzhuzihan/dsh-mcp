@@ -12,6 +12,45 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Supported DSH version**: **dsh `0.2.2-rc.3`** — the latest release is developed and verified on `0.2.2-rc.3` (declared in `package.json` → `dsh.supported`); older entries state the version verified at their time. When the DSH and plugin versions do not match, the Settings page reports a diagnosis (check whether the bundle is selected → restart `dsh web` → hard-refresh → upgrade both sides).
 - **Release convention**: every version entry states `- **Supported DSH version**: dsh <version>`, mirrored in the GitHub Release notes. The release body is written in **Chinese** (matching [CHANGELOG.md](CHANGELOG.md)), with heading levels mirroring the entry.
 
+## [1.18.5] - 2026-12-14
+
+- **Supported DSH version**: dsh `0.3.0-rc.1`
+
+### Fixed
+
+- **1.18.4 broke every turn** with `session event "system/message" carries non-JSON-serializable data`. It pushed a hand-built `{ name, text }` section into the `system-prompt/assemble` payload. The core persists every assembled section as `{ name, order, state, contentIndex }`, taking `order` from the section definition; that object had no `order`, so the session event carried `order: undefined`, and session persistence accepts only **lossless** JSON (`snapshotJsonValue` returns `undefined` for an `undefined` property value). The event was rejected and the turn failed.
+- **The section is now registered through the public seam**: `ctx.inject(["systemPrompt"], …) → systemPrompt.section({ name, order: getSectionOrder("MCP_SERVERS"), interpolate: false, text: () => … })`. `order`, `contentIndex` and retirement belong to the core; the plugin no longer touches the assembly payload.
+- **Startup guard**: `controlSectionDefinition()` in `lib/control-section.js` throws a `TypeError` when `order` is not finite, so this class of defect fails at startup instead of once per turn.
+- Removed `lib/tool-assembly.js` and its `system-prompt/assemble` listener: the plugin can no longer alter the assembled prompt at all.
+
+## [1.18.4] - 2026-12-14
+
+- **Supported DSH version**: dsh `0.3.0-rc.1`
+
+### Fixed
+
+- **The registered tool set is constant for the life of a connection.** Automatic behaviour (mode switch, clearing the hot set, a search hit, a tool call) never adds or removes a registration again; only the operator's explicit actions (a per-tool switch, a server toggle) may, and they apply immediately. DSH >= 0.2.2 turns any change to the model-facing tool list into a `developer/message` in the conversation (`tool-addition` / `tool-removal`), and the next step's model still calls the tool that just vanished — on a long context that produced a reasoning-only, zero-content response and killed the whole turn (the failure 1.18.3 reverted).
+- **Per-tool switches work again.** They were wired to the `system-prompt/assemble` filter (DSH <= 0.2.1) and to a registration-time `when` hook (0.2.2+); DSH 0.3 has neither seam, so the switch was inert. It is now decisive at registration, and changing one re-mounts the owning server.
+- **`/mcp only` Session scope works again** (same dead seam). Registration is process-wide and the scope is per-Session, so the restriction is enforced where the calling Agent is known: `mcp_tool_search` only returns the servers that Session may reach, and `mcp_call` (1.19.0) refuses a call outside it.
+- **Chinese queries match English tools.** Tool names and descriptions are English, so a Chinese query (`列出表`, `查表结构`) scored 0 against every tool. A built-in zh→en glossary now supplies the equivalent; the confidence threshold is still computed from the ORIGINAL query, so English behaviour is unchanged and a Chinese query can only go from "no hit" to "hit".
+- **Copy correction**: `search` mode claimed on-demand injection ("hot-injected into the next request"), which no DSH version in support can do. It now says what is true — the tools are registered and callable — and the promises that never held are gone.
+
+### Removed
+
+- `lib/tool-admission.js` (the registration `when` wrapper) and the tool-list filtering inside `system-prompt/assemble`. Neither can take effect on a supported DSH version; keeping them only made the next reader believe they filtered.
+- The `system-prompt/assemble` hook is reduced to injecting one constant section — constant text can never move the tool list.
+
+### Internal
+
+- `lib/registry-admission.js`: the admission and deferred-loading decision as a pure function, testable without an MCP connection.
+- `lib/tool-catalog.js`: the manager's own catalog of discovered tools, so "callable" and "visible in the request" stop being the same thing (search and `mcp_call` read it, not the registry).
+- `lib/tool-scope.js`: the Session-scope predicate as pure helpers.
+
+### Known limits
+
+- The token saving of `search` mode lands in 1.19.0 (`deferLoading` + `mcp_call`). In this release `search` and `full` behave the same, and `/mcp mode` says so.
+- `pinned` is still a recorded list without effect; from 1.19.0 it means "register directly at connect, no deferred loading".
+
 ## [1.18.0] - 2026-12-14
 
 - **Supported DSH version**: **dsh `>=0.2.2-rc.3 <0.4.0-0`** (`0.2.2-rc.5` and `0.3.0-rc.1` verified)

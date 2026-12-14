@@ -39,7 +39,7 @@ test("hostText renders the localized copy for the current locale", () => {
 test("hostText substitutes {placeholders}", () => {
 	assert.equal(hostText(enCtx, "oauthToolFallback", { serverName: "octop-memory-prod" }),
 		'Server "octop-memory-prod" requires OAuth authorization: edit the server in Settings → MCP and click "Test connection" to complete authorization');
-	assert.match(hostText(zhCtx, "toolControlPrompt", { servers: "a, b" }), /当前可用 MCP 服务器：a, b。/);
+	assert.match(hostText(zhCtx, "toolControlPrompt", { servers: "a, b" }), /当前可用的 MCP 服务器：a, b。/);
 });
 
 test("unknown keys fall back to the zh template verbatim", () => {

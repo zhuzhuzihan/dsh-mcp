@@ -12,6 +12,50 @@
 - **支持版本**：**dsh `0.2.2-rc.3`** —— 最新版本在 `0.2.2-rc.3` 上开发与验证（`package.json` → `dsh.supported` 同步声明）；历史版本条目各自声明当时验证的版本。DSH 与插件版本不匹配时，设置页会给出排查诊断（核对 bundle 是否已选中 → 重启 `dsh web` → 硬刷新 → 同步升级）。
 - **发版约定**：每个版本条目都要声明 `- **支持版本**：dsh <版本>`，并在 GitHub Release notes 中同步。Release 正文用**中文**（与本文档一致），标题层级与条目一致。
 
+## [1.18.5] - 2026-12-14
+
+- **支持版本**：dsh `0.3.0-rc.1`
+
+### 修复
+
+- **1.18.4 会把每一轮都打断**：`session event "system/message" carries non-JSON-serializable data`。原因是我在 1.18.4 里手工往 `system-prompt/assemble` 的 payload 里塞了一个 `{ name, text }` section。核心会把每个 assembled section 落盘成 `{ name, order, state, contentIndex }`，`order` 取自 section 定义；我这一份没有 `order`，于是事件里出现 `order: undefined`。而 session 持久化只接受**无损 JSON**（`snapshotJsonValue` 对 `undefined` 属性值直接返回 `undefined`），事件被拒，整轮失败。
+- **改为通过公开接口注册 section**：`ctx.inject(["systemPrompt"], …) → systemPrompt.section({ name, order: getSectionOrder("MCP_SERVERS"), interpolate: false, text: () => … })`。`order`、`contentIndex`、retirement 全部由核心管理，插件不再触碰 assembly payload。
+- **新增启动期保护**：`lib/control-section.js` 的 `controlSectionDefinition()` 在 `order` 不是有限数时抛 `TypeError`。同一类错误从此在启动时就炸，而不是每轮对话都炸一次。
+- 删除 `lib/tool-assembly.js`（连同 `system-prompt/assemble` 监听器）：这个插件不再有任何修改 prompt 装配结果的能力。
+
+### 教训（写进代码注释与测试）
+
+- 任何进入 session 事件的字段都必须是无损 JSON：`undefined` 属性值、`NaN`、`-0`、类实例、非纯数组/对象都会被拒。
+- 手工拼 prompt 结构是错的；`systemPrompt.section()` 才是该 section 的宿主。
+
+## [1.18.4] - 2026-12-14
+
+- **支持版本**：dsh `0.3.0-rc.1`
+
+### 修复
+
+- **工具注册集合全程恒定**。任何自动行为（切换注入模式、清空热注入、搜索命中、调用工具）都不再让工具进出 registry；只有操作者的显式动作（单工具开关、服务器开关）可以，并且立即生效。原因是 DSH ≥ 0.2.2 会把「模型可见工具列表变化」写成对话内的 `developer/message`（`tool-addition` / `tool-removal`），而模型下一步很可能仍去调用那个刚消失的工具——长上下文下这会导致整轮只产出 reasoning、没有正文而失败（1.18.3 回退的正是这个后果）。
+- **单工具开关真正生效**。它此前挂在 DSH ≤ 0.2.1 的 `system-prompt/assemble` 过滤与 0.2.2+ 的注册期 `when` 钩子上，而 0.3 两个 seam 都不存在，所以开关是空的。现在开关在注册期决定（关掉的工具不注册），改开关后自动重挂该服务器。
+- **`/mcp only` 会话作用域真正生效**（此前同样挂在已失效的钩子上）。注册是进程级的，作用域是会话级的，所以约束改为在「发现」与「调用」两处执行：`mcp_tool_search` 只返回本会话允许的服务器，`mcp_call`（1.19.0）拒绝越界调用。
+- **`mcp_tool_search` 中文命中**。工具名与描述都是英文，中文查询（`列出表`、`查表结构`）此前对每个工具都打 0 分。新增内置中英词表，把 CJK 词映射到英文等价词；置信阈值仍按**原始**查询的可匹配 token 计算，所以英文查询的行为一字不变，中文查询只会从「查不到」变成「查得到」。
+- **文案纠正**：`search` 模式此前被描述为「按需注入、命中后自动注入下一轮」，在 0.3 上做不到；改为如实说明「工具已注册，可直接调用」。「已热启用」「下一个模型步生效」等不成立的承诺一并删除。
+
+### 移除
+
+- `lib/tool-admission.js`（注册期 `when` 钩子包装）与 `system-prompt/assemble` 里的工具列表过滤。两者在受支持的 DSH 版本上都不可能生效，留着只会让下一个人以为它们在过滤。
+- `system-prompt/assemble` 钩子退化为「只注入一个常量 section」——section 是常量文本，永远不会改变工具列表。
+
+### 内部
+
+- `lib/registry-admission.js`：把「注册准入 + 延迟加载」决策抽成纯函数，无需 MCP 连接即可测试。
+- `lib/tool-catalog.js`：管理器自己的「已发现工具」目录，让「可调用」与「本次请求里可见」解耦——`mcp_call`（1.19.0）与搜索都读它，而不是读 registry。
+- `lib/tool-scope.js`：会话作用域的纯判定。
+
+### 已知边界
+
+- `search` 模式的省 token 能力在 1.19.0 才落地（`deferLoading` + `mcp_call`）。本版 `search` 与 `full` 行为相同，`/mcp mode` 会明确说明这一点。
+- `pinned` 在本版仍是只有记录意义的清单，1.19.0 起表示「连接时直接注册、不参与 `deferLoading`」。
+
 ## [1.18.3] - 2026-12-14
 
 ### 回退

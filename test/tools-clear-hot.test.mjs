@@ -57,10 +57,13 @@ test("clearing empties the hot set and the same-query guard", () => {
 	assert.doesNotMatch(body, /this\.pinned\.clear\(\)/, "pinned tools are resident on purpose, not hot");
 });
 
-test("pinned tools do not ride along with the clear", () => {
-	// `shouldAdmitTool` keeps admitting pins in search mode; the clear must not
-	// touch that set or the button would silently unpin everything.
-	assert.match(HOST, /hotTools: this\.hotTools,\s*\n\s*pinned: this\.pinned/);
+test("clearing the hot set touches neither the pins nor the registrations", () => {
+	const body = hostMethodBody();
+	// The pins are an operator decision; a "clear hot" button must not unpin.
+	assert.doesNotMatch(body, /this\.pinned\.(?:clear|delete)/, "a clear must not silently unpin everything");
+	// And it must never move the model-facing tool set: a shrinking list is
+	// written into the conversation as tool-removal developer messages.
+	assert.doesNotMatch(body, /register\(|setRegistryHooks\(|reconcileMount\(/, "a clear must not re-register anything");
 });
 
 test("the wire declares the endpoint with a result schema", () => {
